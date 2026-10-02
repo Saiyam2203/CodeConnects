@@ -49,3 +49,16 @@ export function truncateText(text, maxLength = 150) {
   if (!text || text.length <= maxLength) return text;
   return text.slice(0, maxLength).trim() + '...';
 }
+
+/**
+ * Resolve a media URL stored in the DB.
+ * - Absolute URLs (http/https, data:, blob:) are returned as-is (existing
+ *   external-URL data keeps working).
+ * - Paths starting with /uploads are same-origin and work both in Vite dev
+ *   (via proxy) and in Docker (via nginx proxy to Express).
+ */
+export function resolveMediaUrl(url) {
+  if (!url) return url;
+  if (/^(https?:|data:|blob:)/i.test(url)) return url;
+  return url;
+}

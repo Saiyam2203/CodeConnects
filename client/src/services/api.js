@@ -1,36 +1,57 @@
 import axios from 'axios';
 
-// Create axios instance with base URL and default config
+// Auth now flows via HttpOnly cookies (cc_access / cc_refresh) that the
+// browser attaches automatically — same-origin in dev (vite proxy) and in
+// Docker (nginx proxy) — so no token is stored in or read from JavaScript.
 const api = axios.create({
   baseURL: '/api',
   headers: {
     'Content-Type': 'application/json'
-  }
+  },
+  withCredentials: true
 });
 
-// Request interceptor — attach JWT token to every request
-api.interceptors.request.use(
-  (config) => {
-    const token = localStorage.getItem('token');
-    if (token) {
-      config.headers.Authorization = `Bearer ${token}`;
-    }
-    return config;
-  },
-  (error) => Promise.reject(error)
-);
+// Endpoints that must never trigger a refresh attempt (would loop or be
+// pointless: these calls carry no usable session by definition).
+const SKIP_REFRESH = ['/auth/login', '/auth/register', '/auth/refresh', '/auth/logout'];
 
-// Response interceptor — handle auth errors globally
+// Single-flight refresh: concurrent 401s share one POST /auth/refresh
+// instead of stampeding rotation (which would look like token reuse).
+let refreshPromise = null;
+
+function tryRefresh() {
+  if (!refreshPromise) {
+    refreshPromise = api.post('/auth/refresh').finally(() => {
+      refreshPromise = null;
+    });
+  }
+  return refreshPromise;
+}
+
+// Response interceptor — silent refresh-and-retry on expired access tokens.
+// On unrecoverable 401s (no/invalid session) it emits `cc:auth-failed` and
+// lets AuthContext clear state; ProtectedLayout then routes to /login.
+// There is deliberately NO window.location redirect here so public pages
+// (e.g. the landing page calling /auth/me while logged out) keep working.
 api.interceptors.response.use(
   (response) => response,
-  (error) => {
-    if (error.response?.status === 401) {
-      localStorage.removeItem('token');
-      localStorage.removeItem('user');
-      // Only redirect if not already on auth pages
-      if (!window.location.pathname.includes('/login') && !window.location.pathname.includes('/register')) {
-        window.location.href = '/login';
+  async (error) => {
+    const original = error.config || {};
+    const url = typeof original.url === 'string' ? original.url : '';
+    const isAuthCall = SKIP_REFRESH.some((p) => url.includes(p));
+
+    if (error.response?.status === 401 && !original._retry && !isAuthCall) {
+      original._retry = true;
+      try {
+        await tryRefresh();
+        return api(original);
+      } catch (refreshError) {
+        window.dispatchEvent(new Event('cc:auth-failed'));
+        return Promise.reject(error);
       }
+    }
+    if (error.response?.status === 401 && !isAuthCall) {
+      window.dispatchEvent(new Event('cc:auth-failed'));
     }
     return Promise.reject(error);
   }

@@ -11,7 +11,7 @@ const likePost = async (req, res) => {
     const userId = req.user.id;
 
     // Check if post exists
-    const [posts] = await pool.query('SELECT id FROM posts WHERE id = ?', [postId]);
+    const [posts] = await pool.query('SELECT id, user_id FROM posts WHERE id = ?', [postId]);
     if (posts.length === 0) {
       return res.status(404).json({ message: 'Post not found.' });
     }
@@ -36,6 +36,17 @@ const likePost = async (req, res) => {
       'SELECT COUNT(*) AS likes_count FROM likes WHERE post_id = ?',
       [postId]
     );
+
+    // Notify the post owner (best-effort; skips self-likes).
+    const { createNotification, getActorName } = require('../utils/notifications');
+    const actorName = await getActorName(userId);
+    await createNotification({
+      userId: posts[0].user_id,
+      actorId: userId,
+      type: 'like',
+      postId: Number(postId),
+      message: `${actorName} liked your post.`,
+    });
 
     res.status(201).json({
       message: 'Post liked.',

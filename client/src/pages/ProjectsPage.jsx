@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { projectService } from '../services/dataService';
+import { notify } from '../utils/toast';
 import { useAuth } from '../hooks/useAuth';
 import ProjectCard from '../components/ProjectCard';
 import ProjectForm from '../components/ProjectForm';
@@ -7,28 +8,54 @@ import Modal from '../components/Modal';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
 
+const PROJECTS_PAGE_SIZE = 10;
+
 export default function ProjectsPage() {
   const { user } = useAuth();
   const [projects, setProjects] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pagination, setPagination] = useState(null);
   const [showForm, setShowForm] = useState(false);
   const [editingProject, setEditingProject] = useState(null);
   const [formLoading, setFormLoading] = useState(false);
   const [activeTab, setActiveTab] = useState('all');
 
   useEffect(() => {
-    loadProjects();
-  }, []);
+    loadProjects(1, false, activeTab);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab]);
 
-  const loadProjects = async () => {
+  const loadProjects = async (page = 1, append = false, tab = activeTab) => {
+    if (append) {
+      setLoadingMore(true);
+    } else {
+      setLoading(true);
+    }
     try {
-      const res = await projectService.getProjects();
-      setProjects(res.data.projects);
+      // "My Projects" is fetched server-side per user so the tab stays
+      // correct once the global list spans multiple pages.
+      const res = tab === 'mine'
+        ? await projectService.getProjectsByUser(user?.id, page, PROJECTS_PAGE_SIZE)
+        : await projectService.getProjects(page, PROJECTS_PAGE_SIZE);
+      const list = res.data.projects || [];
+      setProjects((prev) => {
+        if (!append) return list;
+        const ids = new Set(prev.map((p) => p.id));
+        return [...prev, ...list.filter((p) => !ids.has(p.id))];
+      });
+      setPagination(res.data.pagination || null);
     } catch (err) {
       console.error('Load projects error:', err);
     } finally {
       setLoading(false);
+      setLoadingMore(false);
     }
+  };
+
+  const loadMore = () => {
+    if (loadingMore || !pagination?.hasNextPage) return;
+    loadProjects(pagination.page + 1, true);
   };
 
   const handleCreate = async (data) => {
@@ -37,8 +64,9 @@ export default function ProjectsPage() {
       const res = await projectService.createProject(data);
       setProjects(prev => [res.data.project, ...prev]);
       setShowForm(false);
+      notify.projectSaved(false);
     } catch (err) {
-      console.error('Create project error:', err);
+      notify.projectError(err);
     } finally {
       setFormLoading(false);
     }
@@ -50,8 +78,9 @@ export default function ProjectsPage() {
       const res = await projectService.updateProject(editingProject.id, data);
       setProjects(prev => prev.map(p => p.id === editingProject.id ? res.data.project : p));
       setEditingProject(null);
+      notify.projectSaved(true);
     } catch (err) {
-      console.error('Update project error:', err);
+      notify.projectError(err);
     } finally {
       setFormLoading(false);
     }
@@ -62,14 +91,11 @@ export default function ProjectsPage() {
     try {
       await projectService.deleteProject(projectId);
       setProjects(prev => prev.filter(p => p.id !== projectId));
+      notify.projectDeleted();
     } catch (err) {
-      console.error('Delete project error:', err);
+      notify.projectError(err);
     }
   };
-
-  const filteredProjects = activeTab === 'mine'
-    ? projects.filter(p => p.user_id === user?.id)
-    : projects;
 
   if (loading) return <LoadingSpinner text="Loading projects..." />;
 
@@ -94,24 +120,36 @@ export default function ProjectsPage() {
         </button>
       </div>
 
-      {filteredProjects.length === 0 ? (
+      {projects.length === 0 ? (
         <EmptyState
           icon="💼"
           title={activeTab === 'mine' ? 'No projects yet' : 'No projects found'}
           description={activeTab === 'mine' ? 'Share your first project with the community!' : 'Be the first to share a project!'}
         />
       ) : (
-        <div className="projects-grid">
-          {filteredProjects.map(project => (
-            <ProjectCard
-              key={project.id}
-              project={project}
-              isOwner={project.user_id === user?.id}
-              onEdit={(p) => setEditingProject(p)}
-              onDelete={handleDelete}
-            />
-          ))}
-        </div>
+        <>
+          <div className="projects-grid">
+            {projects.map(project => (
+              <ProjectCard
+                key={project.id}
+                project={project}
+                isOwner={project.user_id === user?.id}
+                onEdit={(p) => setEditingProject(p)}
+                onDelete={handleDelete}
+              />
+            ))}
+          </div>
+          {pagination?.hasNextPage && (
+            <button className="btn btn-secondary btn-full" onClick={loadMore} disabled={loadingMore} style={{ marginTop: '16px' }}>
+              {loadingMore ? 'Loading…' : 'Load more projects'}
+            </button>
+          )}
+          {pagination && !pagination.hasNextPage && pagination.total > PROJECTS_PAGE_SIZE && (
+            <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px', padding: '12px' }}>
+              That&apos;s all projects 🎉
+            </div>
+          )}
+        </>
       )}
 
       {/* Add Project Modal */}

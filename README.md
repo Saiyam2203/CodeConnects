@@ -8,13 +8,23 @@ Built with **React**, **Node.js**, **Express**, and **MySQL** — demonstrating 
 
 ## ✨ Features
 
-- **Authentication** — Register, login, logout with JWT tokens and bcrypt password hashing
+- **Authentication** — Register, login, logout with short-lived JWT access cookies + rotating opaque refresh tokens (HttpOnly, SameSite=Lax) and bcrypt password hashing
+- **Rate limiting** — Tiered limits (strict login/register, moderate writes, generous global backstop) with HTTP 429 JSON responses; all tunable via env
+- **Security headers** — Helmet defaults on the API (behind nginx with correct `trust proxy`)
+- **XSS-safe content** — Markdown fully preserved (raw HTML never rendered); outbound link/image URLs allowlisted server- and client-side
+- **Paginated lists** — Feed, profiles, projects, users and search return bounded pages with metadata + Load-More UI
 - **Developer Profiles** — Bio, skills, GitHub/LinkedIn links, profile images
 - **Post Feed** — Create, edit, delete posts with real-time updates
 - **Likes & Comments** — Like/unlike posts, add/delete comments
 - **Project Showcase** — Share projects with descriptions, tech stacks, GitHub links, and live demos
 - **Developer Search** — Find developers by name or skill
 - **Follow System** — Follow/unfollow developers, view followers and following
+- **Markdown Posts** — Posts, comments and project descriptions support Markdown with syntax-highlighted code blocks (safe: raw HTML is never rendered)
+- **Image Uploads** — Upload profile pictures, post images and project images (validated type/size, safe filenames, served same-origin)
+- **Real-time Notifications** — Follow/like/comment/message alerts delivered instantly via Socket.IO and persisted in MySQL (bell + unread badge + full page)
+- **Direct Messaging** — Private 1:1 chats between connected developers with real-time delivery, unread counts and typing indicator
+- **Optimistic UI** — Likes and comments update instantly with rollback on failure; duplicate rapid clicks are ignored
+- **Global Toasts + Error Boundary** — Centralized success/error feedback and a friendly fallback for unexpected UI errors
 - **Responsive Design** — Desktop, tablet, and mobile layouts with bottom navigation on mobile
 
 ---
@@ -23,10 +33,10 @@ Built with **React**, **Node.js**, **Express**, and **MySQL** — demonstrating 
 
 | Layer | Technology |
 |-------|-----------|
-| Frontend | React 18, JavaScript, HTML5, CSS3, React Router 6, Axios |
-| Backend | Node.js, Express.js, RESTful APIs |
+| Frontend | React 18, JavaScript, HTML5, CSS3, React Router 6, Axios, react-markdown, Socket.IO client, react-hot-toast |
+| Backend | Node.js, Express.js, RESTful APIs, Socket.IO, Multer (uploads), Helmet, express-rate-limit, cookie-parser |
 | Database | MySQL (Relational) |
-| Auth | JWT (JSON Web Tokens), bcrypt |
+| Auth | Short-lived JWT access cookie + rotating opaque refresh tokens (HttpOnly), bcrypt |
 | Dev Tools | Vite, Nodemon, Concurrently |
 
 ---
@@ -88,6 +98,12 @@ users (PK: id)
 | `comments` | id, post_id, user_id, content | FK → posts, users |
 | `likes` | id, post_id, user_id | FK → posts, users (UNIQUE pair) |
 | `connections` | id, follower_id, following_id | Self-referencing M:N (UNIQUE pair) |
+| `posts.image_url` | image path/URL (nullable) | Same-origin `/uploads/...` or http(s) |
+| `notifications` | id, user_id (recipient), actor_id, type, post_id, message, is_read | FK → users, posts; source of truth for the bell |
+| `conversations` | id, pair_key (UNIQUE), last_message_at | 1:1 chats (participants in join table); pair key prevents duplicates |
+| `conversation_participants` | conversation_id, user_id, last_read_at | UNIQUE pair; FK → conversations, users |
+| `messages` | id, conversation_id, sender_id, content, is_read | FK → conversations, users |
+| `refresh_tokens` | id, user_id, token_hash (SHA-256, UNIQUE), expires_at, revoked_at | FK → users; only hashes stored, never raw tokens |
 
 ### DBMS Concepts Demonstrated
 
@@ -104,29 +120,36 @@ users (PK: id)
 
 ## 🔌 API Endpoints
 
-### Authentication
+### Authentication (cookie session — no tokens in bodies or localStorage)
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| POST | `/api/auth/register` | No | Register new user |
-| POST | `/api/auth/login` | No | Login and receive JWT |
+| POST | `/api/auth/register` | No | Register; sets `cc_access` (15 min JWT) + `cc_refresh` (7 day opaque) HttpOnly cookies |
+| POST | `/api/auth/login` | No | Login; sets the same cookies |
+| POST | `/api/auth/refresh` | Cookie | Rotate refresh token, re-issue cookies (reuse of a revoked token revokes all sessions) |
+| POST | `/api/auth/logout` | Cookie | Revoke refresh token, clear cookies |
 | GET | `/api/auth/me` | Yes | Get current user |
+
+Login/register are rate-limited (10 failed logins / 15 min, 10 registrations / hour per IP → HTTP 429).
 
 ### Users
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| GET | `/api/users` | Yes | List all users |
-| GET | `/api/users/search?q=` | Yes | Search users by name/skill |
+| GET | `/api/users?page=&limit=` | Yes | List users (paginated, default 10/page, max 50) |
+| GET | `/api/users/search?q=&page=&limit=` | Yes | Search users by name/skill (paginated) |
 | GET | `/api/users/:id` | Yes | Get user profile |
-| PUT | `/api/users/:id` | Yes | Update own profile |
+| PUT | `/api/users/:id` | Yes | Update own profile (link fields must be http(s)) |
 
 ### Posts
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| GET | `/api/posts` | Yes | Get feed (all posts) |
-| GET | `/api/posts/user/:userId` | Yes | Get user's posts |
+| GET | `/api/posts?page=&limit=` | Yes | Get feed (paginated; deterministic `created_at DESC, id DESC` order) |
+| GET | `/api/posts/user/:userId?page=&limit=` | Yes | Get user's posts (paginated) |
 | POST | `/api/posts` | Yes | Create post |
 | PUT | `/api/posts/:id` | Yes | Update own post |
 | DELETE | `/api/posts/:id` | Yes | Delete own post |
+
+Paginated list responses keep their array key and add a `pagination` envelope:
+`{ "posts": [...], "pagination": { "page": 1, "limit": 10, "total": 125, "totalPages": 13, "hasNextPage": true, "hasPreviousPage": false } }`
 
 ### Likes
 | Method | Endpoint | Auth | Description |
@@ -144,9 +167,9 @@ users (PK: id)
 ### Projects
 | Method | Endpoint | Auth | Description |
 |--------|----------|------|-------------|
-| GET | `/api/projects` | Yes | Get all projects |
-| GET | `/api/projects/user/:userId` | Yes | Get user's projects |
-| POST | `/api/projects` | Yes | Create project |
+| GET | `/api/projects?page=&limit=` | Yes | Get all projects (paginated) |
+| GET | `/api/projects/user/:userId?page=&limit=` | Yes | Get user's projects (paginated) |
+| POST | `/api/projects` | Yes | Create project (link fields must be http(s)) |
 | PUT | `/api/projects/:id` | Yes | Update own project |
 | DELETE | `/api/projects/:id` | Yes | Delete own project |
 
@@ -156,6 +179,41 @@ users (PK: id)
 | POST | `/api/users/:id/connect` | Yes | Follow user |
 | DELETE | `/api/users/:id/connect` | Yes | Unfollow user |
 | GET | `/api/users/:id/connections` | Yes | Get followers & following |
+
+### Uploads (multipart `image` field; JPG/PNG/GIF/WebP, max 5 MB)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| POST | `/api/uploads/:type` | Yes | Upload image (`:type` = `profiles`, `posts`, `projects`); returns `{ url }` |
+
+### Notifications (Socket.IO `notification:new` for realtime)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| GET | `/api/notifications?limit=&before=` | Yes | List own notifications (newest first) |
+| GET | `/api/notifications/unread-count` | Yes | Unread badge count |
+| PUT | `/api/notifications/:id/read` | Yes | Mark own notification as read |
+| PUT | `/api/notifications/read-all` | Yes | Mark all as read |
+
+### Messages (Socket.IO `message:new` / `message:typing` for realtime)
+| Method | Endpoint | Auth | Description |
+|--------|----------|------|-------------|
+| GET | `/api/messages/conversations` | Yes | Inbox with last message + unread counts |
+| POST | `/api/messages/conversations` | Yes | Get/create 1:1 conversation `{ userId }` (requires a follow connection) |
+| GET | `/api/messages/conversations/:id/messages` | Yes | Messages (participant only) |
+| POST | `/api/messages/conversations/:id/messages` | Yes | Send message `{ content }` (max 2000 chars; sender from JWT) |
+| PUT | `/api/messages/conversations/:id/read` | Yes | Mark conversation as read |
+| GET | `/api/messages/unread-count` | Yes | Total unread message count |
+
+### Realtime (Socket.IO)
+- Browser clients connect with `io({ withCredentials: true })` — the HttpOnly `cc_access` cookie authenticates the handshake, so no JWT is exposed to JavaScript. Each user joins a private `user:<id>` room.
+- Events pushed by the server: `notification:new`, `message:new`, `message:typing`.
+
+### Rate limiting (all env-tunable, see `.env.example`)
+| Scope | Default | Notes |
+|-------|---------|-------|
+| Global `/api` backstop | 600 req / 15 min / IP | Normal SPA use stays far below |
+| Login | 10 *failed* attempts / 15 min / IP | Successes don't count (`skipSuccessfulRequests`) |
+| Register | 10 attempts / hour / IP | Blocks mass account creation |
+| Writes (posts, comments, projects, messages, follows, uploads) | 150 / 15 min / IP | Chatty-but-legit use fits; spam bursts don't |
 
 ---
 
@@ -201,6 +259,8 @@ DB_PASSWORD=your_mysql_password
 DB_NAME=codeconnects
 JWT_SECRET=your_secret_key_here
 PORT=5000
+# Optional: ACCESS_TOKEN_TTL_MIN=15, REFRESH_TOKEN_TTL_DAYS=7,
+# COOKIE_SECURE / COOKIE_SAMESITE, RATE_LIMIT_* — see .env.example
 ```
 
 ### 4. Install Dependencies
@@ -325,12 +385,16 @@ All seed users share the same password: `Password123!`
 ## 🔒 Security
 
 - Passwords hashed with **bcrypt** (10 salt rounds)
-- **JWT** authentication with 24-hour expiry
-- Protected API routes via auth middleware
+- **Cookie sessions**: 15-min JWT access cookie + 7-day rotating opaque refresh tokens (HttpOnly, SameSite=Lax, Secure in production); only SHA-256 hashes stored; reuse of a revoked token revokes all sessions; logout revokes server-side
+- **Helmet** security headers on the API; `trust proxy: 1` for the single nginx hop so rate limits key on the real client IP
+- **Tiered rate limiting** with HTTP 429 JSON responses (strict auth, moderate writes, generous global backstop)
+- **XSS-safe content**: Markdown preserved with raw HTML never rendered; `javascript:`/`data:` URLs blocked in links and images (server + client allowlists); profile/project link fields accept http(s) only
+- **Bounded queries**: paginated lists (`page`/`limit`, max 50) via SQL `LIMIT`/`OFFSET` with deterministic ordering and a composite feed index
+- Protected API routes via auth middleware (identity always derived from the verified token)
 - **Parameterized queries** to prevent SQL injection
-- Passwords never exposed in API responses
+- Passwords and tokens never exposed in API responses; no tokens in localStorage, logs, or URLs
 - Environment variables for secrets
-- CORS configured for frontend origin only
+- CORS configured for frontend origin only (credentials enabled for cookies)
 
 ---
 

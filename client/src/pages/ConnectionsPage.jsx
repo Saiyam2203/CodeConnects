@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { userService } from '../services/dataService';
+import { notify } from '../utils/toast';
 import { useAuth } from '../hooks/useAuth';
 import UserCard from '../components/UserCard';
 import LoadingSpinner from '../components/LoadingSpinner';
@@ -32,8 +33,9 @@ export default function ConnectionsPage() {
     try {
       await userService.unfollowUser(userId);
       setFollowing(prev => prev.filter(u => u.id !== userId));
+      notify.followSuccess(false);
     } catch (err) {
-      console.error('Unfollow error:', err);
+      notify.followError(err);
     }
   };
 

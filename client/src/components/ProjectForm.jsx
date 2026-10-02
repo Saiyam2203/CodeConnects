@@ -1,5 +1,7 @@
 import { useState, useEffect } from 'react';
 import ErrorMessage from './ErrorMessage';
+import ImageUploader from './ImageUploader';
+import MarkdownContent from './MarkdownContent';
 
 export default function ProjectForm({ project, onSubmit, onCancel, loading }) {
   const [form, setForm] = useState({
@@ -55,14 +57,21 @@ export default function ProjectForm({ project, onSubmit, onCancel, loading }) {
       </div>
 
       <div className="form-group">
-        <label className="form-label">Description</label>
+        <label className="form-label">Description <span className="form-hint">(Markdown supported)</span></label>
         <textarea
           className="form-input form-textarea"
           name="description"
           value={form.description}
           onChange={handleChange}
-          placeholder="What does your project do?"
+          placeholder="What does your project do? Markdown + ```code``` supported."
+          rows={5}
         />
+        {form.description.trim() && (
+          <div className="markdown-preview" style={{ marginTop: '8px' }}>
+            <div className="edit-post-hint">Preview</div>
+            <MarkdownContent content={form.description} />
+          </div>
+        )}
       </div>
 
       <div className="form-group">
@@ -99,7 +108,14 @@ export default function ProjectForm({ project, onSubmit, onCancel, loading }) {
       </div>
 
       <div className="form-group">
-        <label className="form-label">Image URL</label>
+        <label className="form-label">Project Image</label>
+        <ImageUploader
+          type="projects"
+          value={form.image_url}
+          onUploaded={(url) => setForm((prev) => ({ ...prev, image_url: url }))}
+          onRemove={() => setForm((prev) => ({ ...prev, image_url: '' }))}
+        />
+        <label className="form-label" style={{ marginTop: '10px' }}>Or paste an image URL</label>
         <input
           className="form-input"
           name="image_url"

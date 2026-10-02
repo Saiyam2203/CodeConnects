@@ -3,6 +3,8 @@ import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import { userService } from '../services/dataService';
 import ErrorMessage from '../components/ErrorMessage';
+import ImageUploader from '../components/ImageUploader';
+import { notify } from '../utils/toast';
 
 export default function EditProfilePage() {
   const { user, updateUser } = useAuth();
@@ -37,9 +39,12 @@ export default function EditProfilePage() {
       const res = await userService.updateUser(user.id, form);
       updateUser(res.data.user);
       setSuccess('Profile updated successfully!');
+      notify.profileUpdated();
       setTimeout(() => navigate(`/profile/${user.id}`), 1000);
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to update profile.');
+      const msg = err.response?.data?.message || 'Failed to update profile.';
+      setError(msg);
+      notify.profileError(err);
     } finally {
       setLoading(false);
     }
@@ -70,7 +75,14 @@ export default function EditProfilePage() {
           </div>
 
           <div className="form-group">
-            <label className="form-label" htmlFor="edit-image">Profile Image URL</label>
+            <label className="form-label" htmlFor="edit-image">Profile Picture</label>
+            <ImageUploader
+              type="profiles"
+              value={form.profile_image}
+              onUploaded={(url) => setForm((prev) => ({ ...prev, profile_image: url }))}
+              onRemove={() => setForm((prev) => ({ ...prev, profile_image: '' }))}
+            />
+            <label className="form-label" htmlFor="edit-image" style={{ marginTop: '10px' }}>Or paste an image URL</label>
             <input id="edit-image" className="form-input" name="profile_image" value={form.profile_image} onChange={handleChange} placeholder="https://example.com/avatar.jpg" />
           </div>
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import ErrorMessage from '../components/ErrorMessage';
+import { notify } from '../utils/toast';
 
 export default function LoginPage() {
   const { login } = useAuth();
@@ -24,10 +25,13 @@ export default function LoginPage() {
 
     setLoading(true);
     try {
-      await login(form.email, form.password);
+      const data = await login(form.email, form.password);
+      notify.loginSuccess(data?.user?.name);
       navigate('/feed');
     } catch (err) {
-      setError(err.response?.data?.message || 'Login failed. Please try again.');
+      const msg = err.response?.data?.message || 'Login failed. Please try again.';
+      setError(msg);
+      notify.loginError(err);
     } finally {
       setLoading(false);
     }

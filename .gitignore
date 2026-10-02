@@ -13,6 +13,11 @@ build/
 dist/
 client/dist/
 
+# User-uploaded files (persisted via Docker volume, never committed)
+server/uploads/
+uploads/
+*.jpg.bak
+
 # Local preparation & notes (keep local, do not push)
 INTERVIEW_PREPARATION.md
 *.tmp

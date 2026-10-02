@@ -1,20 +1,27 @@
 const { pool } = require('../config/db');
+const { parsePagination, paginationMeta } = require('../utils/pagination');
 
 /**
  * Get all users (excluding passwords)
- * GET /api/users
+ * GET /api/users?page=1&limit=10
  */
 const getUsers = async (req, res) => {
   try {
+    const { page, limit, offset } = parsePagination(req.query);
+
+    const [[{ total }]] = await pool.query('SELECT COUNT(*) AS total FROM users');
+
     const [users] = await pool.query(
       `SELECT u.id, u.name, u.email, u.bio, u.profile_image, u.skills, u.github_url, u.linkedin_url, u.created_at,
         (SELECT COUNT(*) FROM connections WHERE following_id = u.id) AS followers_count,
         (SELECT COUNT(*) FROM connections WHERE follower_id = u.id) AS following_count
        FROM users u
-       ORDER BY u.created_at DESC`
+       ORDER BY u.created_at DESC, u.id DESC
+       LIMIT ? OFFSET ?`,
+      [limit, offset]
     );
 
-    res.json({ users });
+    res.json({ users, pagination: paginationMeta(total, page, limit) });
   } catch (error) {
     console.error('GetUsers error:', error);
     res.status(500).json({ message: 'Server error.' });
@@ -79,10 +86,25 @@ const updateUser = async (req, res) => {
       return res.status(400).json({ message: 'Name is required.' });
     }
 
+    // Accept same-origin upload paths or http(s) URLs; reject anything else.
+    let profileImage = null;
+    if (typeof profile_image === 'string' && profile_image.trim()) {
+      const v = profile_image.trim().slice(0, 500);
+      if (v.startsWith('/uploads/') || /^https?:\/\/.+/i.test(v)) profileImage = v;
+      else return res.status(400).json({ message: 'Invalid profile image URL.' });
+    }
+
+    // Profile links are rendered into <a href> — only http(s) may be stored.
+    const { cleanLinkUrl, cleanText } = require('../utils/sanitize');
+    const github = cleanLinkUrl(github_url);
+    if (github === undefined) return res.status(400).json({ message: 'Invalid GitHub URL. Only http(s) links are allowed.' });
+    const linkedin = cleanLinkUrl(linkedin_url);
+    if (linkedin === undefined) return res.status(400).json({ message: 'Invalid LinkedIn URL. Only http(s) links are allowed.' });
+
     await pool.query(
       `UPDATE users SET name = ?, bio = ?, profile_image = ?, skills = ?, github_url = ?, linkedin_url = ?
        WHERE id = ?`,
-      [name, bio || null, profile_image || null, skills || null, github_url || null, linkedin_url || null, id]
+      [name.trim().slice(0, 100), cleanText(bio, 2000), profileImage, cleanText(skills, 500), github, linkedin, id]
     );
 
     // Return updated user
@@ -100,8 +122,10 @@ const updateUser = async (req, res) => {
 
 /**
  * Search users by name
- * GET /api/users/search?q=query
- * Uses LIKE with parameterized query for SQL injection prevention
+ * GET /api/users/search?q=query&page=1&limit=10
+ * Uses LIKE with parameterized query for SQL injection prevention.
+ * NOTE: leading-wildcard LIKE cannot use an index (inherent to substring
+ * search); pagination still bounds every response to one page of rows.
  */
 const searchUsers = async (req, res) => {
   try {
@@ -110,17 +134,24 @@ const searchUsers = async (req, res) => {
     if (!q || q.trim().length === 0) {
       return res.json({ users: [] });
     }
+    const { page, limit, offset } = parsePagination(req.query);
+    const like = `%${q.trim().slice(0, 100)}%`;
+
+    const [[{ total }]] = await pool.query(
+      `SELECT COUNT(*) AS total FROM users WHERE name LIKE ? OR skills LIKE ?`,
+      [like, like]
+    );
 
     const [users] = await pool.query(
       `SELECT id, name, email, bio, profile_image, skills, github_url, linkedin_url, created_at
        FROM users
        WHERE name LIKE ? OR skills LIKE ?
-       ORDER BY name ASC
-       LIMIT 20`,
-      [`%${q}%`, `%${q}%`]
+       ORDER BY name ASC, id ASC
+       LIMIT ? OFFSET ?`,
+      [like, like, limit, offset]
     );
 
-    res.json({ users });
+    res.json({ users, pagination: paginationMeta(total, page, limit) });
   } catch (error) {
     console.error('SearchUsers error:', error);
     res.status(500).json({ message: 'Server error.' });

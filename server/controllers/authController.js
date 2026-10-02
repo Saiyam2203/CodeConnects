@@ -1,6 +1,37 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const { pool } = require('../config/db');
+const {
+  ACCESS_COOKIE,
+  REFRESH_COOKIE,
+  accessTtlMs,
+  accessCookieOptions,
+  refreshCookieOptions,
+  clearCookieOptions,
+} = require('../utils/cookies');
+const {
+  issueRefreshToken,
+  rotateRefreshToken,
+  revokeRefreshToken,
+} = require('../utils/refreshTokens');
+
+/** Short-lived access JWT (never exposed to JS — HttpOnly cookie only). */
+function signAccessToken(userId) {
+  const minutes = Math.max(1, Number(process.env.ACCESS_TOKEN_TTL_MIN) || 15);
+  return jwt.sign({ id: userId }, process.env.JWT_SECRET, { expiresIn: `${minutes}m` });
+}
+
+async function setAuthCookies(res, userId) {
+  const { token: refreshToken } = await issueRefreshToken(userId);
+  // maxAge keeps the cookie lifetime aligned with the token lifetime.
+  res.cookie(ACCESS_COOKIE, signAccessToken(userId), { ...accessCookieOptions(), maxAge: accessTtlMs() });
+  res.cookie(REFRESH_COOKIE, refreshToken, refreshCookieOptions());
+}
+
+function clearAuthCookies(res) {
+  res.clearCookie(ACCESS_COOKIE, clearCookieOptions());
+  res.clearCookie(REFRESH_COOKIE, clearCookieOptions());
+}
 
 /**
  * Register a new user
@@ -49,22 +80,17 @@ const register = async (req, res) => {
       [name, email, hashedPassword]
     );
 
-    // Generate JWT token
-    const token = jwt.sign(
-      { id: result.insertId },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h' }
-    );
-
     // Fetch the created user (without password)
     const [users] = await pool.query(
       'SELECT id, name, email, bio, profile_image, skills, github_url, linkedin_url, created_at FROM users WHERE id = ?',
       [result.insertId]
     );
 
+    // Session via HttpOnly cookies — no token is ever returned in the body.
+    await setAuthCookies(res, result.insertId);
+
     res.status(201).json({
       message: 'Registration successful.',
-      token,
       user: users[0]
     });
   } catch (error) {
@@ -104,19 +130,14 @@ const login = async (req, res) => {
       return res.status(401).json({ message: 'Invalid email or password.' });
     }
 
-    // Generate JWT token
-    const token = jwt.sign(
-      { id: user.id },
-      process.env.JWT_SECRET,
-      { expiresIn: '24h' }
-    );
-
     // Return user data without password
     const { password: _, ...userWithoutPassword } = user;
 
+    // Session via HttpOnly cookies — no token is ever returned in the body.
+    await setAuthCookies(res, user.id);
+
     res.json({
       message: 'Login successful.',
-      token,
       user: userWithoutPassword
     });
   } catch (error) {
@@ -147,4 +168,35 @@ const getMe = async (req, res) => {
   }
 };
 
-module.exports = { register, login, getMe };
+/**
+ * Rotate the refresh token and re-issue the session cookies.
+ * POST /api/auth/refresh
+ */
+const refresh = async (req, res) => {
+  try {
+    const { userId, token } = await rotateRefreshToken(req.cookies?.[REFRESH_COOKIE]);
+    res.cookie(ACCESS_COOKIE, signAccessToken(userId), { ...accessCookieOptions(), maxAge: accessTtlMs() });
+    res.cookie(REFRESH_COOKIE, token, refreshCookieOptions());
+    res.json({ message: 'Session refreshed.' });
+  } catch (error) {
+    // Drop stale cookies so the client stops retrying with dead tokens.
+    clearAuthCookies(res);
+    res.status(error.status || 500).json({ message: error.message || 'Server error. Please try again later.' });
+  }
+};
+
+/**
+ * Revoke the refresh token and clear session cookies.
+ * POST /api/auth/logout
+ */
+const logout = async (req, res) => {
+  try {
+    await revokeRefreshToken(req.cookies?.[REFRESH_COOKIE]);
+  } catch (error) {
+    console.error('Logout error:', error);
+  }
+  clearAuthCookies(res);
+  res.json({ message: 'Logged out.' });
+};
+
+module.exports = { register, login, getMe, refresh, logout };

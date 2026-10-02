@@ -8,6 +8,8 @@ import ProjectCard from '../components/ProjectCard';
 import LoadingSpinner from '../components/LoadingSpinner';
 import EmptyState from '../components/EmptyState';
 import { parseSkills } from '../utils/helpers';
+import { safeHref } from '../utils/safeUrl';
+import { notify } from '../utils/toast';
 
 export default function ProfilePage() {
   const { id } = useParams();
@@ -20,6 +22,10 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [isFollowing, setIsFollowing] = useState(false);
   const [followLoading, setFollowLoading] = useState(false);
+  const [postsPagination, setPostsPagination] = useState(null);
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false);
+
+  const PROFILE_POSTS_PAGE_SIZE = 10;
 
   const isOwnProfile = currentUser?.id === parseInt(id);
 
@@ -32,17 +38,38 @@ export default function ProfilePage() {
     try {
       const [userRes, postsRes, projectsRes] = await Promise.all([
         userService.getUserById(id),
-        postService.getPostsByUser(id),
-        projectService.getProjectsByUser(id)
+        postService.getPostsByUser(id, 1, PROFILE_POSTS_PAGE_SIZE),
+        // One user's projects realistically fit in a single bounded page.
+        projectService.getProjectsByUser(id, 1, 50)
       ]);
       setProfile(userRes.data.user);
       setIsFollowing(userRes.data.user.isFollowing);
-      setPosts(postsRes.data.posts);
-      setProjects(projectsRes.data.projects);
+      setPosts(postsRes.data.posts || []);
+      setPostsPagination(postsRes.data.pagination || null);
+      setProjects(projectsRes.data.projects || []);
     } catch (err) {
       console.error('Profile error:', err);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const loadMorePosts = async () => {
+    if (loadingMorePosts || !postsPagination?.hasNextPage) return;
+    setLoadingMorePosts(true);
+    try {
+      const nextPage = postsPagination.page + 1;
+      const res = await postService.getPostsByUser(id, nextPage, postsPagination.limit || PROFILE_POSTS_PAGE_SIZE);
+      const fresh = res.data.posts || [];
+      setPosts((prev) => {
+        const ids = new Set(prev.map((p) => p.id));
+        return [...prev, ...fresh.filter((p) => !ids.has(p.id))];
+      });
+      setPostsPagination(res.data.pagination || null);
+    } catch (err) {
+      notify.networkError();
+    } finally {
+      setLoadingMorePosts(false);
     }
   };
 
@@ -53,13 +80,15 @@ export default function ProfilePage() {
         await userService.unfollowUser(id);
         setIsFollowing(false);
         setProfile(prev => ({ ...prev, followers_count: (prev.followers_count || 1) - 1 }));
+        notify.followSuccess(false);
       } else {
         await userService.followUser(id);
         setIsFollowing(true);
         setProfile(prev => ({ ...prev, followers_count: (prev.followers_count || 0) + 1 }));
+        notify.followSuccess(true, profile?.name);
       }
     } catch (err) {
-      console.error('Follow error:', err);
+      notify.followError(err);
     } finally {
       setFollowLoading(false);
     }
@@ -92,7 +121,7 @@ export default function ProfilePage() {
 
             <div className="profile-stats">
               <div className="profile-stat">
-                <div className="profile-stat-value">{posts.length}</div>
+                <div className="profile-stat-value">{postsPagination?.total ?? posts.length}</div>
                 <div className="profile-stat-label">Posts</div>
               </div>
               <div className="profile-stat">
@@ -111,12 +140,12 @@ export default function ProfilePage() {
 
             <div className="profile-links">
               {profile.github_url && (
-                <a href={profile.github_url} target="_blank" rel="noopener noreferrer" className="profile-link">
+                <a href={safeHref(profile.github_url)} target="_blank" rel="noopener noreferrer" className="profile-link">
                   ⚡ GitHub
                 </a>
               )}
               {profile.linkedin_url && (
-                <a href={profile.linkedin_url} target="_blank" rel="noopener noreferrer" className="profile-link">
+                <a href={safeHref(profile.linkedin_url)} target="_blank" rel="noopener noreferrer" className="profile-link">
                   💼 LinkedIn
                 </a>
               )}
@@ -141,13 +170,22 @@ export default function ProfilePage() {
                   </button>
                 </>
               ) : (
-                <button
-                  className={`btn ${isFollowing ? 'btn-secondary' : 'btn-primary'}`}
-                  onClick={handleFollow}
-                  disabled={followLoading}
-                >
-                  {followLoading ? '...' : isFollowing ? 'Following ✓' : 'Follow +'}
-                </button>
+                <>
+                  <button
+                    className={`btn ${isFollowing ? 'btn-secondary' : 'btn-primary'}`}
+                    onClick={handleFollow}
+                    disabled={followLoading}
+                  >
+                    {followLoading ? '...' : isFollowing ? 'Following ✓' : 'Follow +'}
+                  </button>
+                  <button
+                    className="btn btn-secondary"
+                    onClick={() => navigate(`/messages?user=${id}`)}
+                    title="Send a direct message"
+                  >
+                    ✉️ Message
+                  </button>
+                </>
               )}
             </div>
           </div>
@@ -157,7 +195,7 @@ export default function ProfilePage() {
       {/* Tabs */}
       <div className="tabs">
         <button className={`tab ${activeTab === 'posts' ? 'active' : ''}`} onClick={() => setActiveTab('posts')}>
-          Posts ({posts.length})
+          Posts ({postsPagination?.total ?? posts.length})
         </button>
         <button className={`tab ${activeTab === 'projects' ? 'active' : ''}`} onClick={() => setActiveTab('projects')}>
           Projects ({projects.length})
@@ -178,6 +216,11 @@ export default function ProfilePage() {
                 onPostDeleted={handlePostDeleted}
               />
             ))}
+            {postsPagination?.hasNextPage && (
+              <button className="btn btn-secondary btn-full" onClick={loadMorePosts} disabled={loadingMorePosts}>
+                {loadingMorePosts ? 'Loading…' : 'Load more posts'}
+              </button>
+            )}
           </div>
         )
       )}

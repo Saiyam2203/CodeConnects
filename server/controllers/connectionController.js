@@ -36,6 +36,16 @@ const followUser = async (req, res) => {
       [followerId, followingId]
     );
 
+    // Realtime notification for the followed user (best-effort).
+    const { createNotification, getActorName } = require('../utils/notifications');
+    const actorName = await getActorName(followerId);
+    await createNotification({
+      userId: followingId,
+      actorId: followerId,
+      type: 'follow',
+      message: `${actorName} started following you.`,
+    });
+
     res.status(201).json({ message: 'Successfully followed user.' });
   } catch (error) {
     console.error('FollowUser error:', error);

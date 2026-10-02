@@ -8,6 +8,7 @@ import EmptyState from '../components/EmptyState';
 import Avatar from '../components/Avatar';
 import { useNavigate } from 'react-router-dom';
 import { formatDate, truncateText } from '../utils/helpers';
+import { notify } from '../utils/toast';
 
 function handleOf(u) {
   if (!u) return '@dev';
@@ -24,7 +25,11 @@ export default function FeedPage() {
   const [followBusy, setFollowBusy] = useState(null);
   const [myStats, setMyStats] = useState({ followers: 0, following: 0 });
   const [loading, setLoading] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [pagination, setPagination] = useState(null);
   const [error, setError] = useState('');
+
+  const FEED_PAGE_SIZE = 10;
 
   // Load the feed once. User-dependent data (suggestions, follow state,
   // follower counts) waits until auth has resolved `user`, otherwise the
@@ -41,12 +46,34 @@ export default function FeedPage() {
 
   const loadFeed = async () => {
     try {
-      const res = await postService.getPosts();
-      setPosts(res.data.posts);
+      const res = await postService.getPosts(1, FEED_PAGE_SIZE);
+      setPosts(res.data.posts || []);
+      setPagination(res.data.pagination || null);
     } catch (err) {
       setError('Unable to load feed.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  // Paginated "Load more" — appends the next page, deduped by id so
+  // concurrent inserts (LIMIT/OFFSET shifting) can never duplicate posts.
+  const loadMore = async () => {
+    if (loadingMore || !pagination?.hasNextPage) return;
+    setLoadingMore(true);
+    try {
+      const nextPage = pagination.page + 1;
+      const res = await postService.getPosts(nextPage, pagination.limit || FEED_PAGE_SIZE);
+      const fresh = res.data.posts || [];
+      setPosts((prev) => {
+        const ids = new Set(prev.map((p) => p.id));
+        return [...prev, ...fresh.filter((p) => !ids.has(p.id))];
+      });
+      setPagination(res.data.pagination || null);
+    } catch (err) {
+      notify.networkError();
+    } finally {
+      setLoadingMore(false);
     }
   };
 
@@ -76,9 +103,16 @@ export default function FeedPage() {
     }
   };
 
-  const handlePostCreated = async (content) => {
-    const res = await postService.createPost({ content });
-    setPosts(prev => [res.data.post, ...prev]);
+  const handlePostCreated = async (payload) => {
+    const data = typeof payload === 'string' ? { content: payload } : payload;
+    try {
+      const res = await postService.createPost(data);
+      setPosts((prev) => [res.data.post, ...prev]);
+      notify.postCreated();
+    } catch (err) {
+      notify.postError(err);
+      throw err;
+    }
   };
 
   const handlePostUpdated = (updatedPost) => {
@@ -102,13 +136,15 @@ export default function FeedPage() {
           return next;
         });
         setMyStats((s) => ({ ...s, following: Math.max(0, s.following - 1) }));
+        notify.followSuccess(false);
       } else {
         await userService.followUser(target.id);
         setFollowingIds((prev) => new Set(prev).add(target.id));
         setMyStats((s) => ({ ...s, following: s.following + 1 }));
+        notify.followSuccess(true, target.name);
       }
     } catch (err) {
-      console.error('Follow error:', err);
+      notify.followError(err);
     } finally {
       setFollowBusy(null);
     }
@@ -192,14 +228,26 @@ export default function FeedPage() {
             description="Be the first to share something with the community!"
           />
         ) : (
-          posts.map(post => (
-            <PostCard
-              key={post.id}
-              post={post}
-              onPostUpdated={handlePostUpdated}
-              onPostDeleted={handlePostDeleted}
-            />
-          ))
+          <>
+            {posts.map(post => (
+              <PostCard
+                key={post.id}
+                post={post}
+                onPostUpdated={handlePostUpdated}
+                onPostDeleted={handlePostDeleted}
+              />
+            ))}
+            {pagination?.hasNextPage && (
+              <button className="btn btn-secondary btn-full" onClick={loadMore} disabled={loadingMore}>
+                {loadingMore ? 'Loading…' : 'Load more posts'}
+              </button>
+            )}
+            {pagination && !pagination.hasNextPage && (
+              <div style={{ textAlign: 'center', color: 'var(--text-muted)', fontSize: '13px', padding: '12px' }}>
+                You&apos;re all caught up 🎉
+              </div>
+            )}
+          </>
         )}
       </main>
 

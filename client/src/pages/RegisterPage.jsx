@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { useAuth } from '../hooks/useAuth';
 import ErrorMessage from '../components/ErrorMessage';
+import { notify } from '../utils/toast';
 
 export default function RegisterPage() {
   const { register } = useAuth();
@@ -40,10 +41,13 @@ export default function RegisterPage() {
 
     setLoading(true);
     try {
-      await register(form.name, form.email, form.password, form.confirmPassword);
+      const data = await register(form.name, form.email, form.password, form.confirmPassword);
+      notify.registerSuccess(data?.user?.name);
       navigate('/feed');
     } catch (err) {
-      setError(err.response?.data?.message || 'Registration failed. Please try again.');
+      const msg = err.response?.data?.message || 'Registration failed. Please try again.';
+      setError(msg);
+      notify.registerError(err);
     } finally {
       setLoading(false);
     }

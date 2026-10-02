@@ -41,9 +41,12 @@ const createComment = async (req, res) => {
     if (!content || content.trim().length === 0) {
       return res.status(400).json({ message: 'Comment content is required.' });
     }
+    if (content.length > 2000) {
+      return res.status(400).json({ message: 'Comment is too long (max 2000 characters).' });
+    }
 
     // Check if post exists
-    const [posts] = await pool.query('SELECT id FROM posts WHERE id = ?', [postId]);
+    const [posts] = await pool.query('SELECT id, user_id FROM posts WHERE id = ?', [postId]);
     if (posts.length === 0) {
       return res.status(404).json({ message: 'Post not found.' });
     }
@@ -64,6 +67,17 @@ const createComment = async (req, res) => {
        WHERE c.id = ?`,
       [result.insertId]
     );
+
+    // Notify the post owner (best-effort; skips self-comments).
+    const { createNotification, getActorName } = require('../utils/notifications');
+    const actorName = await getActorName(userId);
+    await createNotification({
+      userId: posts[0].user_id,
+      actorId: userId,
+      type: 'comment',
+      postId: Number(postId),
+      message: `${actorName} commented on your post.`,
+    });
 
     res.status(201).json({ message: 'Comment added.', comment: comments[0] });
   } catch (error) {

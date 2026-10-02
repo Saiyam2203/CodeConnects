@@ -1,8 +1,11 @@
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import { useTheme } from '../hooks/useTheme';
+import { useSocket } from '../context/SocketContext';
+import { messageService } from '../services/dataService';
 import Avatar from './Avatar';
+import NotificationBell from './NotificationBell';
 
 function HomeIcon() {
   return (
@@ -41,6 +44,7 @@ export function NavIcons({ page }) {
   if (page === 'projects') return <BriefcaseIcon />;
   if (page === 'search') return <SearchIcon />;
   if (page === 'connections') return <UsersIcon />;
+  if (page === 'messages') return <MessageIcon />;
   return <HomeIcon />;
 }
 
@@ -57,6 +61,14 @@ function MoonIcon() {
   return (
     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" width="18" height="18">
       <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+    </svg>
+  );
+}
+
+function MessageIcon() {
+  return (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
     </svg>
   );
 }
@@ -80,11 +92,33 @@ export default function Navbar() {
     navigate(search.trim() ? `/search?q=${encodeURIComponent(search.trim())}` : '/search');
   };
 
+  const socket = useSocket();
+  const [msgUnread, setMsgUnread] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    messageService.getUnreadCount()
+      .then((res) => {
+        if (!cancelled) setMsgUnread(res.data.unread_count || 0);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [location.pathname]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const off = socket.subscribe?.('message:new', (msg) => {
+      if (msg?.sender_id !== user?.id) setMsgUnread((u) => u + 1);
+    });
+    return () => off?.();
+  }, [socket, user?.id]);
+
   const links = [
     { to: '/feed', label: 'Home', page: 'feed' },
     { to: '/projects', label: 'Projects', page: 'projects' },
     { to: '/search', label: 'Search', page: 'search' },
     { to: '/connections', label: 'Network', page: 'connections' },
+    { to: '/messages', label: 'Messages', page: 'messages', badge: msgUnread },
   ];
 
   return (
@@ -113,11 +147,13 @@ export default function Navbar() {
               <Link key={l.to} to={l.to} className={`nav-link ${isActive(l.to)}`}>
                 <NavIcons page={l.page} />
                 {l.label}
+                {l.badge > 0 && <span className="nav-badge">{l.badge > 99 ? '99+' : l.badge}</span>}
               </Link>
             ))}
           </div>
 
           <div className="navbar-actions">
+            <NotificationBell />
             <button
               className="icon-btn"
               onClick={toggleTheme}
@@ -155,6 +191,10 @@ export default function Navbar() {
           <Link to="/connections" className={`mobile-nav-link ${isActive('/connections')}`}>
             <span className="nav-icon"><UsersIcon /></span>
             Network
+          </Link>
+          <Link to="/messages" className={`mobile-nav-link ${isActive('/messages')}`}>
+            <span className="nav-icon"><MessageIcon /></span>
+            Messages
           </Link>
           <Link to={`/profile/${user?.id}`} className={`mobile-nav-link ${location.pathname.includes('/profile') ? 'active' : ''}`}>
             <span className="nav-icon"><Avatar src={user?.profile_image} name={user?.name} size="sm" /></span>

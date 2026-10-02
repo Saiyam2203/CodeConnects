@@ -1,10 +1,12 @@
-import { useState } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { notify } from '../utils/toast';
 import { useAuth } from '../hooks/useAuth';
 import { postService } from '../services/dataService';
 import Avatar from './Avatar';
 import CommentSection from './CommentSection';
-import { formatDate } from '../utils/helpers';
+import MarkdownContent from './MarkdownContent';
+import { formatDate, resolveMediaUrl } from '../utils/helpers';
 
 function HeartIcon({ filled }) {
   return (
@@ -36,16 +38,7 @@ function formatCount(n) {
   return `${num}`;
 }
 
-/** Render #hashtags in accent blue like the reference */
-function renderContent(content) {
-  if (!content) return null;
-  const parts = content.split(/(#[\w-]+)/g);
-  return parts.map((p, i) =>
-    p.startsWith('#') && p.length > 1
-      ? <span key={i} className="hashtag">{p}</span>
-      : <span key={i}>{p}</span>
-  );
-}
+
 
 export default function PostCard({ post, onPostUpdated, onPostDeleted }) {
   const { user } = useAuth();
@@ -54,26 +47,49 @@ export default function PostCard({ post, onPostUpdated, onPostDeleted }) {
   const [isEditing, setIsEditing] = useState(false);
   const [editContent, setEditContent] = useState(post.content);
   const [showComments, setShowComments] = useState(false);
-  const [liked, setLiked] = useState(post.is_liked);
+  const [liked, setLiked] = useState(!!post.is_liked);
   const [likesCount, setLikesCount] = useState(Number(post.likes_count) || 0);
   const [commentsCount, setCommentsCount] = useState(Number(post.comments_count) || 0);
   const [loading, setLoading] = useState(false);
+  const likeBusy = useRef(false);
+
+  // Keep local optimistic state in sync if the parent passes a fresh post
+  // (e.g. after an edit) while we are not mid-request.
+  useEffect(() => {
+    if (!likeBusy.current) {
+      setLiked(!!post.is_liked);
+      setLikesCount(Number(post.likes_count) || 0);
+    }
+  }, [post.is_liked, post.likes_count]);
+  useEffect(() => {
+    setCommentsCount(Number(post.comments_count) || 0);
+  }, [post.comments_count]);
 
   const isOwner = user?.id === post.user_id;
 
+  // Optimistic UI: update immediately, rollback on failure. Rapid clicks
+  // are ignored while a request is in flight (no duplicate requests).
   const handleLike = async () => {
+    if (likeBusy.current) return;
+    likeBusy.current = true;
+    const wasLiked = liked;
+    setLiked(!wasLiked);
+    setLikesCount((prev) => Math.max(0, prev + (wasLiked ? -1 : 1)));
     try {
-      if (liked) {
-        await postService.unlikePost(post.id);
-        setLiked(false);
-        setLikesCount(prev => prev - 1);
-      } else {
-        await postService.likePost(post.id);
-        setLiked(true);
-        setLikesCount(prev => prev + 1);
+      const res = wasLiked
+        ? await postService.unlikePost(post.id)
+        : await postService.likePost(post.id);
+      // Reconcile with the authoritative server count.
+      if (typeof res?.data?.likes_count === 'number') {
+        setLikesCount(Number(res.data.likes_count));
       }
     } catch (err) {
-      console.error('Like error:', err);
+      // Rollback on failure (e.g. already-liked race, network error).
+      setLiked(wasLiked);
+      setLikesCount((prev) => Math.max(0, prev + (wasLiked ? 1 : -1)));
+      if (err.response?.status !== 400) notify.likeError();
+    } finally {
+      likeBusy.current = false;
     }
   };
 
@@ -84,8 +100,9 @@ export default function PostCard({ post, onPostUpdated, onPostDeleted }) {
       const res = await postService.updatePost(post.id, { content: editContent });
       onPostUpdated?.(res.data.post);
       setIsEditing(false);
+      notify.success('Post updated.');
     } catch (err) {
-      console.error('Edit error:', err);
+      notify.postError(err);
     } finally {
       setLoading(false);
     }
@@ -96,8 +113,9 @@ export default function PostCard({ post, onPostUpdated, onPostDeleted }) {
     try {
       await postService.deletePost(post.id);
       onPostDeleted?.(post.id);
+      notify.postDeleted();
     } catch (err) {
-      console.error('Delete error:', err);
+      notify.postError(err);
     }
   };
 
@@ -153,6 +171,12 @@ export default function PostCard({ post, onPostUpdated, onPostDeleted }) {
             value={editContent}
             onChange={(e) => setEditContent(e.target.value)}
           />
+          <div className="edit-post-hint">Markdown + code blocks supported (```js ... ```). <span>Preview below.</span></div>
+          {editContent.trim() && (
+            <div className="markdown-preview">
+              <MarkdownContent content={editContent} />
+            </div>
+          )}
           <div className="edit-post-actions">
             <button className="btn btn-ghost btn-sm" onClick={() => { setIsEditing(false); setEditContent(post.content); }}>
               Cancel
@@ -163,7 +187,16 @@ export default function PostCard({ post, onPostUpdated, onPostDeleted }) {
           </div>
         </div>
       ) : (
-        <div className="post-content">{renderContent(post.content)}</div>
+        <>
+          <div className="post-content">
+            <MarkdownContent content={post.content} />
+          </div>
+          {post.image_url && (
+            <div className="post-media">
+              <img src={resolveMediaUrl(post.image_url)} alt="Post attachment" loading="lazy" onError={(e) => { e.target.closest('.post-media')?.remove(); }} />
+            </div>
+          )}
+        </>
       )}
 
       <div className="post-actions">
@@ -184,9 +217,14 @@ export default function PostCard({ post, onPostUpdated, onPostDeleted }) {
         <button
           className="post-action-btn post-share-btn"
           title="Share (copies link)"
-          onClick={() => {
+          onClick={async () => {
             const url = `${window.location.origin}/feed#post-${post.id}`;
-            navigator.clipboard?.writeText(url).catch(() => {});
+            try {
+              await navigator.clipboard?.writeText(url);
+              notify.copied();
+            } catch {
+              notify.error('Unable to copy link.');
+            }
           }}
           aria-label="Share post"
         >

@@ -1,10 +1,15 @@
 import { useState } from 'react';
 import { useAuth } from '../hooks/useAuth';
 import Avatar from './Avatar';
+import ImageUploader from './ImageUploader';
+import MarkdownContent from './MarkdownContent';
 
 export default function CreatePost({ onPostCreated }) {
   const { user } = useAuth();
   const [content, setContent] = useState('');
+  const [imageUrl, setImageUrl] = useState('');
+  const [showImage, setShowImage] = useState(false);
+  const [showPreview, setShowPreview] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
@@ -17,8 +22,11 @@ export default function CreatePost({ onPostCreated }) {
     setLoading(true);
     setError('');
     try {
-      await onPostCreated(content);
+      await onPostCreated({ content, image_url: imageUrl || null });
       setContent('');
+      setImageUrl('');
+      setShowImage(false);
+      setShowPreview(false);
     } catch (err) {
       setError(err.response?.data?.message || 'Unable to create post.');
     } finally {
@@ -53,18 +61,39 @@ export default function CreatePost({ onPostCreated }) {
         </div>
       </div>
 
+      {showImage && (
+        <div style={{ marginTop: '12px' }}>
+          <ImageUploader type="posts" value={imageUrl} onUploaded={setImageUrl} onRemove={() => setImageUrl('')} compact />
+        </div>
+      )}
+
+      {showPreview && content.trim() && (
+        <div className="markdown-preview" style={{ marginTop: '12px', maxHeight: '300px' }}>
+          <div className="edit-post-hint">Preview</div>
+          <MarkdownContent content={content} />
+        </div>
+      )}
+
       {error && <div className="error-message" style={{ marginTop: '10px' }}><span>⚠️</span><span>{error}</span></div>}
 
       <div className="composer-options">
-        <button type="button" className="composer-option" title="Photo posts coming soon">
+        <button
+          type="button"
+          className={`composer-option ${showImage ? 'active' : ''}`}
+          title="Attach an image"
+          onClick={() => setShowImage((v) => !v)}
+        >
           <span className="ic">🖼️</span> Image
         </button>
-        <button type="button" className="composer-option" title="Video posts coming soon">
-          <span className="ic">🎬</span> Video
+        <button
+          type="button"
+          className={`composer-option ${showPreview ? 'active' : ''}`}
+          title="Preview Markdown"
+          onClick={() => setShowPreview((v) => !v)}
+        >
+          <span className="ic">👁️</span> Preview
         </button>
-        <button type="button" className="composer-option" title="Polls coming soon">
-          <span className="ic">📊</span> Poll
-        </button>
+        <span className="composer-md-hint" title="Markdown supported: **bold**, *italic*, `code`, ```blocks```, # headings, - lists">Markdown ✓</span>
         <span className="visibility-pill" title="Post visibility">🌐 Public ▾</span>
         <button
           className="btn btn-primary btn-sm"

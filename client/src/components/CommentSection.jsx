@@ -1,8 +1,10 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { postService } from '../services/dataService';
 import { useAuth } from '../hooks/useAuth';
 import Avatar from './Avatar';
+import MarkdownContent from './MarkdownContent';
 import { formatDate } from '../utils/helpers';
+import { notify } from '../utils/toast';
 
 export default function CommentSection({ postId, onCommentCountChange }) {
   const { user } = useAuth();
@@ -26,30 +28,65 @@ export default function CommentSection({ postId, onCommentCountChange }) {
     }
   };
 
+  const pendingRef = useRef(new Set());
+
+  // Optimistic create: show the comment instantly with a temp id, then
+  // reconcile with the server record (or roll back on failure).
   const handleSubmit = async (e) => {
     e.preventDefault();
-    if (!newComment.trim()) return;
+    const content = newComment.trim();
+    if (!content || submitting) return;
 
     setSubmitting(true);
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const optimistic = {
+      id: tempId,
+      content,
+      created_at: new Date().toISOString(),
+      user_id: user?.id,
+      user_name: user?.name || 'You',
+      user_profile_image: user?.profile_image || null,
+      pending: true,
+    };
+    setComments((prev) => [...prev, optimistic]);
+    setNewComment('');
+    onCommentCountChange?.(1);
     try {
-      const res = await postService.createComment(postId, { content: newComment });
-      setComments(prev => [...prev, res.data.comment]);
-      setNewComment('');
-      onCommentCountChange?.(1);
+      const res = await postService.createComment(postId, { content });
+      setComments((prev) => prev.map((c) => (c.id === tempId ? res.data.comment : c)));
     } catch (err) {
-      console.error('Create comment error:', err);
+      // Rollback the optimistic comment.
+      setComments((prev) => prev.filter((c) => c.id !== tempId));
+      onCommentCountChange?.(-1);
+      setNewComment(content);
+      notify.commentError(err);
     } finally {
       setSubmitting(false);
     }
   };
 
+  // Optimistic delete: remove instantly, restore on failure. Guards against
+  // double-clicks issuing duplicate DELETE requests.
   const handleDelete = async (commentId) => {
+    if (pendingRef.current.has(commentId)) return;
+    const snapshot = comments.find((c) => c.id === commentId);
+    if (!snapshot) return;
+    pendingRef.current.add(commentId);
+    setComments((prev) => prev.filter((c) => c.id !== commentId));
+    onCommentCountChange?.(-1);
     try {
       await postService.deleteComment(commentId);
-      setComments(prev => prev.filter(c => c.id !== commentId));
-      onCommentCountChange?.(-1);
+      notify.commentDeleted();
     } catch (err) {
-      console.error('Delete comment error:', err);
+      setComments((prev) => {
+        const restored = [...prev, snapshot];
+        restored.sort((a, b) => new Date(a.created_at) - new Date(b.created_at));
+        return restored;
+      });
+      onCommentCountChange?.(1);
+      notify.commentError(err);
+    } finally {
+      pendingRef.current.delete(commentId);
     }
   };
 
@@ -60,7 +97,7 @@ export default function CommentSection({ postId, onCommentCountChange }) {
   return (
     <div className="comments-section">
       {comments.map(comment => (
-        <div key={comment.id} className="comment">
+        <div key={comment.id} className="comment" style={comment.pending ? { opacity: 0.6 } : undefined}>
           <Avatar src={comment.user_profile_image} name={comment.user_name} size="sm" />
           <div className="comment-body">
             <div className="comment-header">
@@ -79,7 +116,7 @@ export default function CommentSection({ postId, onCommentCountChange }) {
                 </button>
               )}
             </div>
-            <div className="comment-content">{comment.content}</div>
+            <div className="comment-content"><MarkdownContent content={comment.content} /></div>
           </div>
         </div>
       ))}
