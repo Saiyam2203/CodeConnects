@@ -3,8 +3,15 @@ import axios from 'axios';
 // Auth now flows via HttpOnly cookies (cc_access / cc_refresh) that the
 // browser attaches automatically — same-origin in dev (vite proxy) and in
 // Docker (nginx proxy) — so no token is stored in or read from JavaScript.
+//
+// Default is the relative `/api`, which is what same-origin deployments want.
+// Split hosting (SPA on one domain, API on another) sets VITE_API_URL to an
+// absolute URL at build time, e.g. https://api.example.com/api — and must also
+// set COOKIE_SAMESITE=none on the server so the browser sends the cookies.
+const baseURL = import.meta.env.VITE_API_URL || '/api';
+
 const api = axios.create({
-  baseURL: '/api',
+  baseURL,
   headers: {
     'Content-Type': 'application/json'
   },

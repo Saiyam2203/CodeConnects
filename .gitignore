@@ -18,6 +18,9 @@ server/uploads/
 uploads/
 *.jpg.bak
 
+# Generated TiDB exports (run `npm run db:export-tidb` to recreate)
+database/tidb/
+
 # Local preparation & notes (keep local, do not push)
 INTERVIEW_PREPARATION.md
 *.tmp

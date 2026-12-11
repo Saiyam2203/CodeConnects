@@ -35,7 +35,7 @@ Built with **React**, **Node.js**, **Express**, and **MySQL** — demonstrating 
 |-------|-----------|
 | Frontend | React 18, JavaScript, HTML5, CSS3, React Router 6, Axios, react-markdown, Socket.IO client, react-hot-toast |
 | Backend | Node.js, Express.js, RESTful APIs, Socket.IO, Multer (uploads), Helmet, express-rate-limit, cookie-parser |
-| Database | MySQL (Relational) |
+| Database | MySQL (Relational) — TiDB Cloud Starter in production (MySQL-compatible) |
 | Auth | Short-lived JWT access cookie + rotating opaque refresh tokens (HttpOnly), bcrypt |
 | Dev Tools | Vite, Nodemon, Concurrently |
 
@@ -67,6 +67,14 @@ CodeConnects/
 ├── database/
 │   ├── schema.sql          # MySQL table definitions
 │   └── seed.sql            # Sample data
+├── scripts/
+│   └── export-tidb-sql.js  # Generates import-ready SQL for managed MySQL hosts
+├── docs/
+│   └── DEPLOYMENT.md       # Hosting guide (TiDB Cloud, Render, Docker, split hosting)
+├── Dockerfile              # Single-container build (SPA + API on one origin)
+├── docker-compose.prod.yml # Two-container stack: nginx + API, managed database
+├── render.yaml             # Render Blueprint (one-click free deploy)
+├── Caddyfile               # Automatic HTTPS for the Docker stack
 ├── .env.example
 ├── .gitignore
 └── README.md
@@ -221,7 +229,7 @@ Paginated list responses keep their array key and add a `pagination` envelope:
 
 ### Prerequisites
 
-- **Node.js** v18+
+- **Node.js** v20+ (v22 LTS recommended)
 - **MySQL** 8.0+
 - **npm** v9+
 
@@ -254,14 +262,18 @@ Create `server/.env` file (use `.env.example` as reference):
 
 ```
 DB_HOST=localhost
+DB_PORT=3306
 DB_USER=root
 DB_PASSWORD=your_mysql_password
 DB_NAME=codeconnects
 JWT_SECRET=your_secret_key_here
 PORT=5000
+# Managed MySQL (TiDB Cloud, Azure, RDS): DB_PORT=4000, DB_SSL=true
 # Optional: ACCESS_TOKEN_TTL_MIN=15, REFRESH_TOKEN_TTL_DAYS=7,
-# COOKIE_SECURE / COOKIE_SAMESITE, RATE_LIMIT_* — see .env.example
+# COOKIE_SECURE / COOKIE_SAMESITE, rate limits, pool tuning — see .env.example
 ```
+
+> Production uses the `.env` next to `docker-compose.prod.yml`. See [docs/DEPLOYMENT.md](docs/DEPLOYMENT.md).
 
 ### 4. Install Dependencies
 
@@ -323,6 +335,33 @@ docker compose down -v         # wipe DB data (reseeds on next up)
 ```
 
 Override defaults (`DB_PASSWORD`, `DB_NAME`, `JWT_SECRET`) via a `.env` file next to `docker-compose.yml` — see `.env.example`.
+
+---
+
+## ☁️ Deployment (production)
+
+Full walkthrough: **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)** — TiDB Cloud setup, schema import, HTTPS, split hosting, and a troubleshooting table.
+
+The database always lives outside the app (TiDB Cloud Starter). The app itself has two packaging options:
+
+| Option | Command | Notes |
+|---|---|---|
+| **Single container** (Render, Koyeb, Fly, `docker run`) | `docker build -t codeconnects .` | Express also serves the Vite build, so one URL covers UI, API, uploads and Socket.IO. One-click version: push to GitHub and use `render.yaml`. |
+| **Docker Compose** (VPS) | `docker compose -f docker-compose.prod.yml up -d --build` | nginx serves the SPA and proxies `/api`, `/uploads`, `/socket.io`; uploads get a named volume. Run the `Caddyfile` in front for HTTPS. |
+
+```bash
+# 1. Copy env template and fill in DB_HOST/DB_PORT=4000/DB_USER/DB_PASSWORD/DB_SSL=true,
+#    JWT_SECRET (CORS_ORIGIN only matters for split hosting)
+cp .env.example .env
+
+# 2. Generate import-ready SQL (strips CREATE DATABASE/USE) and run it in the
+#    TiDB SQL editor against the `codeconnects` database
+npm run db:export-tidb
+```
+
+`docker-compose.prod.yml` deliberately has **no `db` service** — the database is managed. Both options keep the SPA and API on one origin so the HttpOnly auth cookies stay `SameSite=Lax` and `/socket.io` works without cross-site configuration.
+
+> **Hosting the API:** use a long-lived process (VPS, Render, Railway, Fly.io). Serverless functions cannot hold the Socket.IO connections used for notifications and messaging.
 
 ---
 

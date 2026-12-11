@@ -1,7 +1,14 @@
 # ---- Build stage ----
-FROM node:18-alpine AS build
+FROM node:22-alpine AS build
 
 WORKDIR /app
+
+# Same-origin by default. Override only for split hosting builds:
+#   docker build --build-arg VITE_API_URL=https://api.example.com/api .
+ARG VITE_API_URL=/api
+ARG VITE_SOCKET_URL=
+ENV VITE_API_URL=$VITE_API_URL
+ENV VITE_SOCKET_URL=$VITE_SOCKET_URL
 
 COPY package*.json ./
 RUN npm ci

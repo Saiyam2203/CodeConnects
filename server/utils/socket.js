@@ -1,6 +1,7 @@
 const { Server } = require('socket.io');
 const jwt = require('jsonwebtoken');
 const { ACCESS_COOKIE } = require('./cookies');
+const { parseAllowedOrigins, isAllowedOrigin } = require('./origin');
 
 let io = null;
 
@@ -34,11 +35,16 @@ function tokenFromCookieHeader(cookieHeader) {
  * only ever receives their own events. No private data is broadcast.
  */
 function initSocket(httpServer) {
-  const corsOrigin = (process.env.CORS_ORIGIN || 'http://localhost:5173').split(',').map((s) => s.trim()).filter(Boolean);
+  const corsOrigin = parseAllowedOrigins(process.env.CORS_ORIGIN || 'http://localhost:5173');
   io = new Server(httpServer, {
     cors: {
       origin: corsOrigin.length === 1 ? corsOrigin[0] : corsOrigin,
       credentials: true,
+    },
+    // Same check as the HTTP CORS middleware: allowlisted origins plus any
+    // request that arrived on its own host (SPA + API sharing one URL).
+    allowRequest: (req, callback) => {
+      callback(null, isAllowedOrigin(req.headers.origin, req.headers.host, corsOrigin));
     },
     // Works behind nginx (polling fallback + websocket upgrade).
     transports: ['polling', 'websocket'],

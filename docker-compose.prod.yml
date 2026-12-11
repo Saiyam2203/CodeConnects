@@ -1,0 +1,67 @@
+# Production stack: frontend + API on one origin, database on a managed
+# MySQL-compatible provider (e.g. TiDB Cloud Starter).
+#
+#   cp .env.example .env      # then fill in DB_*, JWT_SECRET, CORS_ORIGIN
+#   npm run db:export-tidb    # import database/tidb/*.sql into the provider
+#   docker compose -f docker-compose.prod.yml up -d --build
+#
+# There is deliberately no `db` service here — the database lives outside this
+# stack. For the all-local stack (app + MySQL in Docker) use docker-compose.yml.
+#
+# Serving client and API from the same origin keeps the auth cookies
+# SameSite=Lax and the relative `/api/...` calls working, so CORS stays simple.
+name: codeconnects-prod
+
+services:
+  server:
+    build: ./server
+    container_name: codeconnects-server
+    restart: unless-stopped
+    # Loads everything in .env (rate limits, token TTLs, ...) into the container.
+    env_file:
+      - .env
+    environment:
+      NODE_ENV: production
+      PORT: 5000
+      # Database — supplied by .env next to this file.
+      DB_HOST: ${DB_HOST:?set DB_HOST in .env}
+      DB_PORT: ${DB_PORT:-4000}
+      DB_USER: ${DB_USER:?set DB_USER in .env}
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+      DB_NAME: ${DB_NAME:-codeconnects}
+      DB_SSL: ${DB_SSL:-true}
+      DB_SSL_REJECT_UNAUTHORIZED: ${DB_SSL_REJECT_UNAUTHORIZED:-true}
+      # Only needed when the provider's CA is not in Node's trust store.
+      DB_SSL_CA: ${DB_SSL_CA:-}
+      # Auth
+      JWT_SECRET: ${JWT_SECRET:?set JWT_SECRET in .env}
+      # Public URL of this deployment (https://your-domain), used by CORS and
+      # the Socket.IO handshake. Must match the origin users actually visit.
+      CORS_ORIGIN: ${CORS_ORIGIN:?set CORS_ORIGIN in .env}
+      COOKIE_SECURE: "true"
+      COOKIE_SAMESITE: lax
+    volumes:
+      # Uploaded images must survive container rebuilds.
+      - uploads_data:/app/uploads
+      # Uncomment if you use DB_SSL_CA with a file on the host:
+      # - ./certs:/app/certs:ro
+
+  client:
+    build:
+      context: ./client
+      args:
+        # Same-origin build: the SPA calls relative /api and /socket.io paths,
+        # which nginx proxies to the `server` service.
+        VITE_API_URL: /api
+    container_name: codeconnects-client
+    restart: unless-stopped
+    depends_on:
+      - server
+    ports:
+      # Put a TLS terminator (Caddy, nginx, or your host's load balancer) in
+      # front of this; Secure cookies require HTTPS. With Caddy on the same
+      # host, set HTTP_BIND=127.0.0.1 and HTTP_PORT=8080 in .env.
+      - "${HTTP_BIND:-0.0.0.0}:${HTTP_PORT:-80}:80"
+
+volumes:
+  uploads_data:

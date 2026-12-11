@@ -1,0 +1,57 @@
+# Render Blueprint — one-click deploy of the whole app as a single container.
+#
+#   1. Push this repo to GitHub.
+#   2. Render dashboard → New → Blueprint → pick the repo (render.yaml is detected).
+#   3. Fill in DB_HOST / DB_USER / DB_PASSWORD when prompted, then Apply.
+#
+# One service, one origin: Express serves the Vite build, /api, /socket.io and
+# /uploads. That keeps the auth cookies SameSite=Lax (no CORS/cookie juggling).
+#
+# Free plan caveats:
+#   - The instance sleeps after ~15 min idle (first request takes ~30-60 s).
+#   - No persistent disk: uploaded images live in the container and are lost on
+#     redeploy/restart. Attach a disk (paid) or move uploads to S3/Cloudinary.
+services:
+  - type: web
+    name: codeconnects
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: SERVE_CLIENT
+        value: "true"
+      - key: COOKIE_SECURE
+        value: "true"
+      - key: COOKIE_SAMESITE
+        value: lax
+      - key: TRUST_PROXY
+        value: "1"
+
+      # TiDB Cloud Starter — see docs/DEPLOYMENT.md. Fill these in the dashboard
+      # (sync: false = Render asks for the value instead of storing it here).
+      - key: DB_HOST
+        sync: false
+      - key: DB_PORT
+        value: "4000"
+      - key: DB_USER
+        sync: false
+      - key: DB_PASSWORD
+        sync: false
+      - key: DB_NAME
+        value: codeconnects
+      - key: DB_SSL
+        value: "true"
+      - key: DB_SSL_REJECT_UNAUTHORIZED
+        value: "true"
+
+      - key: JWT_SECRET
+        generateValue: true
+      # Optional: only needed if the SPA is ever hosted on another domain.
+      # Same-host requests are allowed automatically.
+      - key: CORS_ORIGIN
+        sync: false

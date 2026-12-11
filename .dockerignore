@@ -1,0 +1,28 @@
+# Build context is the repo root, so keep secrets and heavy folders out of the
+# image. Environment values are supplied at runtime (env vars / --env-file),
+# never baked in.
+.env
+.env.*
+**/.env
+**/.env.*
+
+.git
+.gitignore
+node_modules
+**/node_modules
+
+client/dist
+**/dist
+**/uploads
+
+database
+docs
+The_Forgotten_Grove_Presentation
+*.log
+npm-debug.log*
+
+# Dev-only / editor noise
+.vscode
+.idea
+.DS_Store
+Thumbs.db

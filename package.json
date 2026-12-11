@@ -6,7 +6,8 @@
     "install:all": "cd server && npm install && cd ../client && npm install",
     "dev:server": "cd server && npm run dev",
     "dev:client": "cd client && npm run dev",
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\""
+    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
+    "db:export-tidb": "node scripts/export-tidb-sql.js"
   },
   "devDependencies": {
     "concurrently": "^8.2.2"

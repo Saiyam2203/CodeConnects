@@ -51,7 +51,7 @@ export function SocketProvider({ children }) {
       // User may have logged out while the import was loading.
       if (socketRef.current?.connected) return;
 
-      const socket = io({
+      const socket = io(import.meta.env.VITE_SOCKET_URL || undefined, {
         withCredentials: true,
         reconnection: true,
         reconnectionAttempts: 10,

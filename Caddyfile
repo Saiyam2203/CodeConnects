@@ -1,0 +1,34 @@
+# Caddyfile — automatic HTTPS for the Docker stack.
+#
+# Caddy fetches and renews a Let's Encrypt certificate for $DOMAIN and proxies
+# everything to the published container port. Nothing else needs TLS config.
+#
+#   1. Point the domain's DNS A record at this server's public IP.
+#   2. In .env:  HTTP_BIND=127.0.0.1   HTTP_PORT=8080
+#      CORS_ORIGIN=https://your-domain.com
+#   3. docker compose -f docker-compose.prod.yml up -d --build
+#      DOMAIN=your-domain.com caddy run --config Caddyfile
+#
+# For a test on a throwaway domain, Caddy can use its staging CA:
+#   ACME_CA=https://acme-staging-v02.api.letsencrypt.org/directory
+
+{$DOMAIN:localhost} {
+	encode zstd gzip
+
+	# The containers publish on 127.0.0.1:8080 (see HTTP_BIND/HTTP_PORT in .env).
+	reverse_proxy 127.0.0.1:{$UPSTREAM_PORT:8080} {
+		# Socket.IO needs the upgrade headers preserved; Caddy does this by
+		# default, so no extra configuration is required.
+		header_up X-Forwarded-Proto {scheme}
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+
+	log {
+		output stderr
+		format console
+	}
+}
