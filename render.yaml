@@ -51,7 +51,6 @@ services:
 
       - key: JWT_SECRET
         generateValue: true
-      # Optional: only needed if the SPA is ever hosted on another domain.
-      # Same-host requests are allowed automatically.
-      - key: CORS_ORIGIN
-        sync: false
+      # CORS_ORIGIN is intentionally omitted: the SPA and API share one origin,
+      # and same-host requests are allowed automatically (see server/utils/origin.js).
+      # Add it only if you later host the SPA on a different domain.
